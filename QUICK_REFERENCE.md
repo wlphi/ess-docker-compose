@@ -16,27 +16,26 @@
 ## Service Management
 
 ```bash
-# Status (adapt profiles to what you enabled)
+# Optional services are selected by COMPOSE_PROFILES in .env
+
+# Status
 docker compose ps
-docker compose --profile single-machine ps
-docker compose --profile single-machine --profile monitoring ps
 
 # Start
-docker compose --profile single-machine up -d
-docker compose --profile single-machine --profile monitoring up -d
+docker compose up -d
 
 # Stop
-docker compose --profile single-machine down
+docker compose down
 
 # Restart one service
 docker compose restart synapse
 docker compose restart mas
 docker compose restart caddy
 
-# Update all images (use the same --profile flags for pull and up)
+# Update all images
 docker compose build --pull synapse   # built locally: `pull` does not update it
-docker compose --profile single-machine pull --ignore-buildable
-docker compose --profile single-machine up -d
+docker compose pull --ignore-buildable
+docker compose up -d
 ```
 
 ## Logs
@@ -191,7 +190,7 @@ docker compose restart mautrix-discord
 ./setup-bridges.sh
 
 # Hookshot logs (if enabled)
-docker compose --profile hookshot logs --tail=30 hookshot
+docker compose logs --tail=30 hookshot
 ```
 
 ## Monitoring
@@ -210,7 +209,7 @@ curl http://synapse:9000/metrics 2>/dev/null | grep synapse_storage_state_groups
 curl -X POST http://localhost:9090/-/reload
 
 # Grafana logs
-docker compose --profile monitoring logs --tail=30 grafana
+docker compose logs --tail=30 grafana
 ```
 
 ## Local Testing (extra steps)

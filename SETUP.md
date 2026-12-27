@@ -293,8 +293,18 @@ The `docker-compose.yml` uses Docker Compose profiles to make services optional:
 | `single-machine` | `caddy` |
 | `element-call` | `livekit`, `lk-jwt-service`, `element-call` |
 | `authelia` | `authelia`, `redis` |
+| `fluffychat` | `fluffychat` |
+| `monitoring` | `prometheus`, `grafana` |
+| `hookshot` | `hookshot` |
+| `telegram`, `whatsapp`, `signal`, `discord`, `slack` | the matching `mautrix-*` bridge |
 
-`quickstart.sh` always uses `--profile single-machine`. `deploy.sh` selects profiles based on user choices.
+The active profiles are listed in `.env`, so `docker compose up -d`, `pull`, `logs` and `down` need no flags:
+
+```bash
+COMPOSE_PROFILES=single-machine,fluffychat,monitoring,element-call
+```
+
+`deploy.sh` and `quickstart.sh` write this list, and `setup-bridges.sh` adds the bridges it configures. To turn a service off, stop it with `docker compose stop <service>` and remove its profile from the list. Don't mix in `--profile` flags: they replace the list instead of extending it.
 
 ---
 

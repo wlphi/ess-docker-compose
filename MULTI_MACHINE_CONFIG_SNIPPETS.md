@@ -837,11 +837,9 @@ This is the default mode - no profiles needed!
 For all-in-one deployments where everything runs on one server:
 
 ```bash
-# With Authelia
-docker compose --profile single-machine --profile authelia up -d
-
-# Without Authelia
-docker compose --profile single-machine up -d
+# In .env (add authelia if you use it, plus any other profiles from SETUP.md):
+#   COMPOSE_PROFILES=single-machine,authelia
+docker compose up -d
 ```
 
 **What starts:** Everything including Caddy in Docker with Let's Encrypt

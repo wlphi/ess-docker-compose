@@ -822,6 +822,14 @@ for _cf in docker-compose.yml compose-variants/docker-compose.local.yml; do
     assert_contains "$_cf" 'GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}' \
                                                                        "$_cf → Grafana admin password from .env"
 done
+for _cf in docker-compose.yml compose-variants/docker-compose.local.yml; do
+    # Without a profile, `up -d` starts bridges that were never set up
+    for _b in telegram whatsapp signal discord slack; do
+        grep -A2 "^  mautrix-${_b}:" "$_cf" | grep -qx "      - ${_b}" \
+            && pass "$_cf → ${_b} bridge has its own profile" \
+            || fail "$_cf → ${_b} bridge has no profile"
+    done
+done
 assert_not_contains "compose-variants/docker-compose.authelia.yml" 'AUTHELIA_JWT_SECRET' \
                                                                        "docker-compose.authelia.yml → no deprecated AUTHELIA_JWT_SECRET env"
 assert_contains "synapse_auto_compressor/Dockerfile" 'FROM rust:1-slim-trixie AS builder' \
@@ -971,6 +979,10 @@ info "Running quickstart.sh with Element Call=y (piped stdin, SKIP_START=true)"
 printf '%s\n' "example.test" "test@example.test" "y" "n" \
     | SKIP_START=true bash quickstart.sh
 header "Quickstart Element Call assertions"
+assert_matches ".env" "^COMPOSE_PROFILES=single-machine,fluffychat,monitoring,element-call$" "Quickstart → profiles written to .env"
+# setup-bridges.sh extends the list: existing entries kept, no duplicates
+( source ./setup-bridges.sh; enable_profiles .env whatsapp signal; enable_profiles .env signal ) >/dev/null
+assert_matches ".env" "^COMPOSE_PROFILES=single-machine,fluffychat,monitoring,element-call,whatsapp,signal$" "setup-bridges → adds bridge profiles once"
 assert_valid_yaml "synapse/data/homeserver.yaml"
 assert_valid_yaml "appservices/lk-jwt-service.yaml"
 assert_valid_yaml "livekit/livekit.yaml"
@@ -1038,6 +1050,7 @@ info "Running deploy.sh with Element Call=y (piped stdin, SKIP_START=true)"
 printf '%s\n' "1" "" "y" "n" "n" "n" "n" "" "n" "1" "" \
     | SKIP_START=true bash deploy.sh
 header "Element Call config assertions"
+assert_matches ".env" "^COMPOSE_PROFILES=element-call$"                   ".env → only the Element Call profile enabled"
 assert_file "livekit/livekit.yaml"                                        "livekit/livekit.yaml generated"
 assert_contains     "livekit/livekit.yaml"     "auto_create: false"       "LiveKit → room.auto_create: false"
 assert_not_contains "element/config/config.json" "participant_limit"      "Element config → no participant_limit"
@@ -1396,6 +1409,7 @@ info "Running deploy.sh with FluffyChat, monitoring and hookshot (piped stdin, S
 printf '%s\n' "1" "" "n" "y" "y" "y" "n" "" "n" "1" "" \
     | SKIP_START=true bash deploy.sh
 header "Hookshot / FluffyChat / Grafana assertions"
+assert_matches ".env" "^COMPOSE_PROFILES=fluffychat,monitoring,hookshot$"   ".env → chosen profiles enabled"
 assert_file "hookshot/registration.yaml"                                    "hookshot/registration.yaml generated"
 assert_valid_yaml "hookshot/registration.yaml"
 assert_valid_yaml "hookshot/config.yaml"

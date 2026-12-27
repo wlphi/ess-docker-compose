@@ -773,6 +773,18 @@ To postpone the migration, set `LK_JWT_IMAGE=ghcr.io/element-hq/lk-jwt-service:0
 
 **Behaviour change:** users of other homeservers can no longer publish audio or video on your SFU by default, only watch and listen. They publish on their own server's SFU. To let users without one use yours, set `LIVEKIT_REMOTE_CAN_PUBLISH_HOMESERVERS` on `lk-jwt-service` to a comma-separated list of server names (or `*`).
 
+### Optional services are selected in `.env`
+
+The bridges had no Compose profile, so `docker compose up -d` also started bridges that were never set up, and they restarted in a loop. Each bridge now has its own profile, and the active profiles are listed in `.env` instead of being passed as `--profile` flags.
+
+**Existing deployments must add this line to `.env`** after updating `docker-compose.yml`. Without it, `up -d` and `pull` skip your bridges. List only what you use:
+
+```bash
+COMPOSE_PROFILES=single-machine,fluffychat,monitoring,element-call,whatsapp,signal
+```
+
+Available: `single-machine`, `authelia`, `element-call`, `fluffychat`, `monitoring`, `hookshot`, `telegram`, `whatsapp`, `signal`, `discord`, `slack`. Then drop the `--profile` flags from your own commands and scripts, since flags replace this list. Don't re-run `setup-bridges.sh` just for this: it resets the bridge configs. Unconfigured bridges that are already running can be removed with `docker compose rm -sf mautrix-slack` (or the matching name).
+
 ### Synapse: `m.livekit` transport, `msc4222_enabled` removed
 
 Synapse 1.165 deprecated the `livekit` transport type in favour of `m.livekit`. Both are listed for now, since older clients only know `livekit`. Synapse 1.164 stabilised MSC4222 and removed `msc4222_enabled`; leftover entries are harmless.
@@ -916,7 +928,7 @@ Released on 2026-12-17 unless noted. Update all of them; no configuration change
 
 ### Updating images
 
-`docker compose pull` does **not** update Synapse: its image is built locally from `synapse/Dockerfile`, so it has to be rebuilt with `--pull`. `pull` also skips services whose profile isn't active, so pass the same `--profile` flags you start the stack with. Most images track `latest`; the mautrix bridges and hookshot are pinned to release tags. If your `.env` sets `*_IMAGE` variables, update pinned versions there, since they override the compose defaults.
+`docker compose pull` does **not** update Synapse: its image is built locally from `synapse/Dockerfile`, so it has to be rebuilt with `--pull`. `pull` and `up` only cover services whose profile is listed in `COMPOSE_PROFILES` in `.env` (see [section 13](#optional-services-are-selected-in-env)). Most images track `latest`; the mautrix bridges and hookshot are pinned to release tags. If your `.env` sets `*_IMAGE` variables, update pinned versions there, since they override the compose defaults.
 
 ```bash
 docker compose build --pull synapse

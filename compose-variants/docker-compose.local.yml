@@ -235,6 +235,8 @@ services:
 
   # mautrix-telegram Bridge
   mautrix-telegram:
+    profiles:
+      - telegram
     image: ${TELEGRAM_IMAGE:-dock.mau.dev/mautrix/telegram:v26.12}
     container_name: matrix-bridge-telegram
     restart: unless-stopped
@@ -248,6 +250,8 @@ services:
 
   # mautrix-whatsapp Bridge
   mautrix-whatsapp:
+    profiles:
+      - whatsapp
     image: ${WHATSAPP_IMAGE:-dock.mau.dev/mautrix/whatsapp:v26.12}
     container_name: matrix-bridge-whatsapp
     restart: unless-stopped
@@ -261,6 +265,8 @@ services:
 
   # mautrix-signal Bridge
   mautrix-signal:
+    profiles:
+      - signal
     image: ${SIGNAL_IMAGE:-dock.mau.dev/mautrix/signal:v26.12}
     container_name: matrix-bridge-signal
     restart: unless-stopped
@@ -274,6 +280,8 @@ services:
 
   # mautrix-discord Bridge (Go megabridge)
   mautrix-discord:
+    profiles:
+      - discord
     image: ${DISCORD_IMAGE:-dock.mau.dev/mautrix/discord:v0.7.8}
     container_name: matrix-bridge-discord
     restart: unless-stopped
@@ -287,6 +295,8 @@ services:
 
   # mautrix-slack Bridge (Go megabridge — Megaslack)
   mautrix-slack:
+    profiles:
+      - slack
     image: ${SLACK_IMAGE:-dock.mau.dev/mautrix/slack:v26.12}
     container_name: matrix-bridge-slack
     restart: unless-stopped

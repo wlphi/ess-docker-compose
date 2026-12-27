@@ -331,7 +331,7 @@ mautrix-discord has no bridgev2 release yet (latest: v0.7.8), so its config keep
 
 ## matrix-hookshot (GitHub / GitLab / JIRA / RSS / Webhooks)
 
-Hookshot is an appservice bridge that connects Matrix rooms to external services. Enable it during `deploy.sh` setup (`--profile hookshot`).
+Hookshot is an appservice bridge that connects Matrix rooms to external services. Enable it during `deploy.sh` setup (profile `hookshot`).
 
 ### What hookshot can do
 
@@ -366,8 +366,8 @@ gitlab:
 After editing, restart hookshot:
 
 ```bash
-docker compose --profile hookshot restart hookshot
-docker compose --profile hookshot logs --tail=30 hookshot
+docker compose restart hookshot
+docker compose logs --tail=30 hookshot
 ```
 
 ### Using generic webhooks
