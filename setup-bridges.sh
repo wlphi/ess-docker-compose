@@ -258,12 +258,13 @@ EOF
     $SUDO sed -i '/^app_service_config_files:/d' synapse/data/homeserver.yaml
     $SUDO sed -i '/^# Appservice registrations (bridges and double puppet)$/d' synapse/data/homeserver.yaml
 
-    # Write a fresh complete section (hookshot keeps its registration when its profile is enabled)
+    # Write a fresh complete section (hookshot and lk-jwt-service keep their registrations when enabled)
     {
         printf '\n# Appservice registrations (bridges and double puppet)\n'
         printf 'app_service_config_files:\n'
         printf '  - /appservices/doublepuppet.yaml\n'
         [ "${USE_HOOKSHOT:-false}" = "true" ] && [ -f appservices/hookshot.yaml ] && printf '  - /appservices/hookshot.yaml\n' || true
+        [ -n "${LK_JWT_AS_TOKEN:-}" ] && [ -f appservices/lk-jwt-service.yaml ] && printf '  - /appservices/lk-jwt-service.yaml\n' || true
         for b in "${ACTIVE[@]}"; do
             printf '  - /bridges/%s/config/registration.yaml\n' "$b"
         done

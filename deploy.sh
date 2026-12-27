@@ -349,12 +349,12 @@ ELEMENT_IMAGE=$(build_image "vectorim/element-web:latest")
 FLUFFYCHAT_IMAGE=$(build_image "ghcr.io/krille-chan/fluffychat:latest")
 KETESA_IMAGE=$(build_image "etkecc/ketesa:latest")
 MAS_IMAGE=$(build_image "ghcr.io/element-hq/matrix-authentication-service:latest")
-TELEGRAM_IMAGE=$(build_image "dock.mau.dev/mautrix/telegram:v26.10")
-WHATSAPP_IMAGE=$(build_image "dock.mau.dev/mautrix/whatsapp:v26.10")
-SIGNAL_IMAGE=$(build_image "dock.mau.dev/mautrix/signal:v26.10")
-DISCORD_IMAGE=$(build_image "dock.mau.dev/mautrix/discord:v0.7.7")
-SLACK_IMAGE=$(build_image "dock.mau.dev/mautrix/slack:v26.10")
-HOOKSHOT_IMAGE=$(build_image "ghcr.io/matrix-org/matrix-hookshot:latest")
+TELEGRAM_IMAGE=$(build_image "dock.mau.dev/mautrix/telegram:v26.12")
+WHATSAPP_IMAGE=$(build_image "dock.mau.dev/mautrix/whatsapp:v26.12")
+SIGNAL_IMAGE=$(build_image "dock.mau.dev/mautrix/signal:v26.12")
+DISCORD_IMAGE=$(build_image "dock.mau.dev/mautrix/discord:v0.7.8")
+SLACK_IMAGE=$(build_image "dock.mau.dev/mautrix/slack:v26.12")
+HOOKSHOT_IMAGE=$(build_image "ghcr.io/matrix-org/matrix-hookshot:7.7.0")
 PROMETHEUS_IMAGE=$(build_image "prom/prometheus:latest")
 GRAFANA_IMAGE=$(build_image "grafana/grafana:latest")
 LIVEKIT_IMAGE=$(build_image "livekit/livekit-server:latest")
@@ -639,6 +639,8 @@ DOUBLEPUPPET_AS_TOKEN=$(generate_hex_secret)
 DOUBLEPUPPET_HS_TOKEN=$(generate_hex_secret)
 if [[ "$USE_ELEMENT_CALL" == true ]]; then
     LIVEKIT_SECRET=$(generate_hex_secret)
+    LK_JWT_AS_TOKEN=$(generate_hex_secret)
+    LK_JWT_HS_TOKEN=$(generate_hex_secret)
 fi
 if [[ "$USE_MONITORING" == true ]]; then
     GRAFANA_ADMIN_PASSWORD=$(generate_secret)
@@ -731,6 +733,8 @@ if [[ "$USE_ELEMENT_CALL" == true ]]; then
 RTC_DOMAIN=${RTC_DOMAIN}
 CALL_DOMAIN=${CALL_DOMAIN}
 LIVEKIT_SECRET=${LIVEKIT_SECRET}
+LK_JWT_AS_TOKEN=${LK_JWT_AS_TOKEN}
+LK_JWT_HS_TOKEN=${LK_JWT_HS_TOKEN}
 EOF
 fi
 
@@ -1291,6 +1295,13 @@ fi
 if [[ "$USE_HOOKSHOT" == true ]]; then
     echo -e "${BLUE}[11.3/13] Creating hookshot configuration...${NC}"
 
+    # Encrypts stored user tokens — required to start. Kept across re-runs, since
+    # a new key makes already stored tokens unreadable.
+    if [[ ! -f hookshot/passkey.pem ]]; then
+        openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out hookshot/passkey.pem 2>/dev/null
+        chmod 600 hookshot/passkey.pem
+    fi
+
     HOOKSHOT_AS_TOKEN=$(generate_hex_secret)
     HOOKSHOT_HS_TOKEN=$(generate_hex_secret)
 
@@ -1309,6 +1320,8 @@ bridge:
   port: 9993
   bindAddress: 0.0.0.0
 
+passFile: /data/passkey.pem
+
 logging:
   level: info
   colorize: true
@@ -1323,7 +1336,7 @@ permissions:
 
 generic:
   enabled: true
-  urlPrefix: https://${HOOKSHOT_DOMAIN}/
+  urlPrefix: https://${HOOKSHOT_DOMAIN}/webhook/
   userIdPrefix: _webhooks_
   allowJsTransformationFunctions: false
   waitForComplete: false
@@ -1351,7 +1364,7 @@ listeners:
 #   oauth:
 #     client_id: YOUR_GITHUB_OAUTH_CLIENT_ID
 #     client_secret: YOUR_GITHUB_OAUTH_CLIENT_SECRET
-#     redirect_uri: https://${HOOKSHOT_DOMAIN}/oauth
+#     redirect_uri: https://${HOOKSHOT_DOMAIN}/github/oauth/
 
 # gitlab:
 #   instances:
@@ -1406,6 +1419,12 @@ room:
 
 keys:
   livekit-key: ${LIVEKIT_SECRET}
+
+# Tells lk-jwt-service when participants drop off, so they don't linger in calls
+webhook:
+  api_key: livekit-key
+  urls:
+    - http://lk-jwt-service:8080/sfu_webhook
 EOF
     print_status "LiveKit configuration created"
     echo ""
@@ -1531,13 +1550,22 @@ if [[ "$USE_ELEMENT_CALL" == true ]]; then
 # Clients that don't support it yet fall back to rtc_foci in .well-known/matrix/client.
 experimental_features:
   msc4143_enabled: true
-  # state_after in /sync (MSC4222) — stable in Synapse 1.164+, flag needed until then
-  msc4222_enabled: true
+  # lk-jwt-service application service: membership look-ups (MSC4502) and
+  # proxying of /rtc/livekit/* (MSC4512)
+  msc4502_enabled: true
+  msc4512_enabled: true
 
 matrix_rtc:
+  # url must be identical to LIVEKIT_URL of lk-jwt-service
   transports:
-    - type: livekit
+    - type: m.livekit
+      url: wss://${RTC_DOMAIN}/livekit/sfu
       livekit_service_url: https://${RTC_DOMAIN}/livekit/jwt
+    # Deprecated type, for clients without m.livekit support
+    - type: livekit
+      url: wss://${RTC_DOMAIN}/livekit/sfu
+      livekit_service_url: https://${RTC_DOMAIN}/livekit/jwt
+  advertise_msc4195_stable: true
 
 # Element Call: delayed events (MSC4140) are enabled by setting a maximum delay
 max_event_delay_duration: 24h
@@ -1563,11 +1591,36 @@ namespaces:
       exclusive: false
 EOF
 
-# Build the appservice file list (always doublepuppet + hookshot if enabled)
+# Generate the lk-jwt-service appservice registration (Element Call)
+rm -f appservices/lk-jwt-service.yaml
+if [[ "$USE_ELEMENT_CALL" == true ]]; then
+    cat > appservices/lk-jwt-service.yaml << EOF
+id: lk-jwt-service
+url: null
+as_token: "${LK_JWT_AS_TOKEN}"
+hs_token: "${LK_JWT_HS_TOKEN}"
+sender_localpart: _lk_jwt_service
+
+namespaces:
+  users:
+    - regex: ".*"
+      exclusive: false
+
+io.element.msc4502.scopes: ["urn:matrix:client:io.element.msc4502:rooms:is_joined"]
+io.element.msc4512.proxy_prefix: "rtc/livekit"
+io.element.msc4512.proxy_url: "http://lk-jwt-service:8080"
+EOF
+fi
+
+# Build the appservice file list (always doublepuppet; hookshot and lk-jwt-service if enabled)
 APPSERVICE_FILES="  - /appservices/doublepuppet.yaml"
 if [[ "$USE_HOOKSHOT" == true ]]; then
     APPSERVICE_FILES="${APPSERVICE_FILES}
   - /appservices/hookshot.yaml"
+fi
+if [[ "$USE_ELEMENT_CALL" == true ]]; then
+    APPSERVICE_FILES="${APPSERVICE_FILES}
+  - /appservices/lk-jwt-service.yaml"
 fi
 
 cat >> synapse/data/homeserver.yaml << EOF
@@ -2374,6 +2427,11 @@ else
 
 print_info "Using compose file: ${COMPOSE_FILE}"
 print_info "This may take a few minutes on first run..."
+echo ""
+
+# Synapse is built locally, so neither `up` nor `pull` refreshes an existing image
+print_info "Building Synapse image..."
+$DOCKER_COMPOSE_CMD -f ${COMPOSE_FILE} build --pull synapse
 echo ""
 
 # Start PostgreSQL first

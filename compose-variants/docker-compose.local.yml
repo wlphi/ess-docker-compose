@@ -113,7 +113,14 @@ services:
       - LIVEKIT_URL=wss://${RTC_DOMAIN}/livekit/sfu
       - LIVEKIT_KEY=livekit-key
       - LIVEKIT_SECRET=${LIVEKIT_SECRET}
-      - LIVEKIT_FULL_ACCESS_HOMESERVERS=${SERVER_NAME:-${MATRIX_DOMAIN}}
+      # Runs as a Synapse application service (required since v0.11); the tokens
+      # must match appservices/lk-jwt-service.yaml
+      - LIVEKIT_HS_SERVER_NAME=${SERVER_NAME:-${MATRIX_DOMAIN}}
+      - LIVEKIT_AS_TOKEN=${LK_JWT_AS_TOKEN:-}
+      - LIVEKIT_HS_TOKEN=${LK_JWT_HS_TOKEN:-}
+      - LIVEKIT_CS_API_URL_OVERRIDES=${SERVER_NAME:-${MATRIX_DOMAIN}}=http://synapse:8008
+      # Local testing only: LIVEKIT_URL is served by Caddy with a self-signed certificate
+      - LIVEKIT_INSECURE_SKIP_VERIFY_TLS=YES_I_KNOW_WHAT_I_AM_DOING
     networks:
       - matrix-network
     depends_on:
@@ -216,7 +223,10 @@ services:
       - ./caddy/data:/data
       - ./caddy/config:/config
     networks:
-      - matrix-network
+      matrix-network:
+        aliases:
+          # lk-jwt-service reaches the LiveKit API through its public URL
+          - ${RTC_DOMAIN:-rtc.example.test}
     depends_on:
       - synapse
       - element
@@ -225,7 +235,7 @@ services:
 
   # mautrix-telegram Bridge
   mautrix-telegram:
-    image: ${TELEGRAM_IMAGE:-dock.mau.dev/mautrix/telegram:v26.10}
+    image: ${TELEGRAM_IMAGE:-dock.mau.dev/mautrix/telegram:v26.12}
     container_name: matrix-bridge-telegram
     restart: unless-stopped
     volumes:
@@ -238,7 +248,7 @@ services:
 
   # mautrix-whatsapp Bridge
   mautrix-whatsapp:
-    image: ${WHATSAPP_IMAGE:-dock.mau.dev/mautrix/whatsapp:v26.10}
+    image: ${WHATSAPP_IMAGE:-dock.mau.dev/mautrix/whatsapp:v26.12}
     container_name: matrix-bridge-whatsapp
     restart: unless-stopped
     volumes:
@@ -251,7 +261,7 @@ services:
 
   # mautrix-signal Bridge
   mautrix-signal:
-    image: ${SIGNAL_IMAGE:-dock.mau.dev/mautrix/signal:v26.10}
+    image: ${SIGNAL_IMAGE:-dock.mau.dev/mautrix/signal:v26.12}
     container_name: matrix-bridge-signal
     restart: unless-stopped
     volumes:
@@ -264,7 +274,7 @@ services:
 
   # mautrix-discord Bridge (Go megabridge)
   mautrix-discord:
-    image: ${DISCORD_IMAGE:-dock.mau.dev/mautrix/discord:v0.7.7}
+    image: ${DISCORD_IMAGE:-dock.mau.dev/mautrix/discord:v0.7.8}
     container_name: matrix-bridge-discord
     restart: unless-stopped
     volumes:
@@ -277,7 +287,7 @@ services:
 
   # mautrix-slack Bridge (Go megabridge — Megaslack)
   mautrix-slack:
-    image: ${SLACK_IMAGE:-dock.mau.dev/mautrix/slack:v26.10}
+    image: ${SLACK_IMAGE:-dock.mau.dev/mautrix/slack:v26.12}
     container_name: matrix-bridge-slack
     restart: unless-stopped
     volumes:
@@ -292,9 +302,11 @@ services:
   hookshot:
     profiles:
       - hookshot
-    image: ${HOOKSHOT_IMAGE:-ghcr.io/matrix-org/matrix-hookshot:latest}
+    image: ${HOOKSHOT_IMAGE:-ghcr.io/matrix-org/matrix-hookshot:7.7.0}
     container_name: matrix-hookshot
     restart: unless-stopped
+    # The image defaults to config.yml / registration.yml; deploy.sh writes .yaml
+    command: ["/data/config.yaml", "/data/registration.yaml"]
     volumes:
       - ./hookshot:/data
     networks:

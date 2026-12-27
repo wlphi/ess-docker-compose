@@ -33,8 +33,9 @@ docker compose restart synapse
 docker compose restart mas
 docker compose restart caddy
 
-# Update all images
-docker compose pull
+# Update all images (use the same --profile flags for pull and up)
+docker compose build --pull synapse   # built locally: `pull` does not update it
+docker compose --profile single-machine pull --ignore-buildable
 docker compose --profile single-machine up -d
 ```
 

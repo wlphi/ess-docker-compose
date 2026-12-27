@@ -23,6 +23,7 @@ Key variables:
 | `POSTGRES_PASSWORD` | Shared database password (same across all services) |
 | `MAS_SECRET_KEY` | 64-char hex encryption key for MAS |
 | `LIVEKIT_SECRET` | LiveKit API secret (only if Element Call enabled) |
+| `LK_JWT_AS_TOKEN`, `LK_JWT_HS_TOKEN` | lk-jwt-service appservice tokens; must match `appservices/lk-jwt-service.yaml` (only if Element Call enabled) |
 | `POSTGRES_IMAGE` | PostgreSQL image (default: `postgres:16-alpine`) |
 | `SYNAPSE_IMAGE` | Synapse image (default: `matrixdotorg/synapse:latest`) |
 | `ELEMENT_IMAGE` | Element Web image (default: `vectorim/element-web:latest`) |
@@ -30,12 +31,12 @@ Key variables:
 | `FLUFFYCHAT_IMAGE` | FluffyChat image (default: `ghcr.io/krille-chan/fluffychat:latest`) |
 | `REDIS_IMAGE` | Redis image (default: `redis:7-alpine`) |
 | `MAS_IMAGE` | MAS image (default: `ghcr.io/element-hq/matrix-authentication-service:latest`) |
-| `TELEGRAM_IMAGE` | mautrix-telegram image (default: `dock.mau.dev/mautrix/telegram:v26.10`) |
-| `WHATSAPP_IMAGE` | mautrix-whatsapp image (default: `dock.mau.dev/mautrix/whatsapp:v26.10`) |
-| `SIGNAL_IMAGE` | mautrix-signal image (default: `dock.mau.dev/mautrix/signal:v26.10`) |
-| `DISCORD_IMAGE` | mautrix-discord image (default: `dock.mau.dev/mautrix/discord:v0.7.7`) |
-| `SLACK_IMAGE` | mautrix-slack image (default: `dock.mau.dev/mautrix/slack:v26.10`) |
-| `HOOKSHOT_IMAGE` | matrix-hookshot image (default: `ghcr.io/matrix-org/matrix-hookshot:latest`) |
+| `TELEGRAM_IMAGE` | mautrix-telegram image (default: `dock.mau.dev/mautrix/telegram:v26.12`) |
+| `WHATSAPP_IMAGE` | mautrix-whatsapp image (default: `dock.mau.dev/mautrix/whatsapp:v26.12`) |
+| `SIGNAL_IMAGE` | mautrix-signal image (default: `dock.mau.dev/mautrix/signal:v26.12`) |
+| `DISCORD_IMAGE` | mautrix-discord image (default: `dock.mau.dev/mautrix/discord:v0.7.8`) |
+| `SLACK_IMAGE` | mautrix-slack image (default: `dock.mau.dev/mautrix/slack:v26.12`) |
+| `HOOKSHOT_IMAGE` | matrix-hookshot image (default: `ghcr.io/matrix-org/matrix-hookshot:7.7.0`) |
 | `PROMETHEUS_IMAGE` | Prometheus image (default: `prom/prometheus:latest`) |
 | `GRAFANA_IMAGE` | Grafana image (default: `grafana/grafana:latest`) |
 | `LIVEKIT_IMAGE` | LiveKit image (default: `livekit/livekit-server:latest`) |
@@ -44,7 +45,7 @@ Key variables:
 | `AUTHELIA_IMAGE` | Authelia image (default: `authelia/authelia:latest`) |
 | `CADDY_IMAGE` | Caddy image (default: `caddy:2-alpine`) |
 
-The mautrix bridges are pinned to release tags because their `:latest` tag follows the development branch. All other images track `latest` (or a major-version tag).
+The mautrix bridges and hookshot are pinned to release tags because their `:latest` tag follows the development branch. All other images track `latest` (or a major-version tag).
 
 All image variables are optional. If absent, each compose service falls back to the default tag via `${VAR:-default}` syntax, so `docker compose` works without a `.env` file.
 
@@ -87,12 +88,22 @@ If Element Call is enabled, also:
 ```yaml
 experimental_features:
   msc4143_enabled: true
-  msc4222_enabled: true   # not needed from Synapse 1.164
+  msc4502_enabled: true   # room membership look-ups for lk-jwt-service
+  msc4512_enabled: true   # proxying /rtc/livekit/* to lk-jwt-service
 
 matrix_rtc:
   transports:
-    - type: livekit
+    # url must be identical to LIVEKIT_URL of lk-jwt-service
+    - type: m.livekit
+      url: wss://rtc.example.com/livekit/sfu
       livekit_service_url: https://rtc.example.com/livekit/jwt
+    - type: livekit   # deprecated, for older clients
+      url: wss://rtc.example.com/livekit/sfu
+      livekit_service_url: https://rtc.example.com/livekit/jwt
+  advertise_msc4195_stable: true
+
+app_service_config_files:
+  - /appservices/lk-jwt-service.yaml   # merge with the list below if you use bridges
 
 max_event_delay_duration: 24h
 

@@ -113,12 +113,12 @@ cleanup_configs() {
     rm -f docker-compose.caddy.yml docker-compose.authelia.yml
     sudo rm -rf livekit 2>/dev/null || true
     mkdir -p livekit
-    rm -f appservices/doublepuppet.yaml appservices/hookshot.yaml
+    rm -f appservices/doublepuppet.yaml appservices/hookshot.yaml appservices/lk-jwt-service.yaml
     rm -f prometheus/prometheus.yml prometheus/rules/synapse.rules.yml
     rm -f grafana/provisioning/datasources/prometheus.yaml
     rm -f grafana/provisioning/dashboards/dashboard.yaml
     rm -f grafana/provisioning/dashboards/json/synapse.json
-    rm -f hookshot/config.yaml hookshot/registration.yaml
+    rm -f hookshot/config.yaml hookshot/registration.yaml hookshot/passkey.pem
     # These may be root-owned from docker run or previous deploys
     sudo rm -f mas/config/config.yaml 2>/dev/null || true
     sudo rm -f element/config/config.json 2>/dev/null || true
@@ -794,7 +794,7 @@ assert_contains "docker-compose.yml" 'prometheus'        "docker-compose.yml →
 assert_contains "docker-compose.yml" 'grafana'           "docker-compose.yml → grafana service present"
 assert_contains "docker-compose.yml" 'synapse-auto-compressor' "docker-compose.yml → auto-compressor service present"
 
-section "Static · upstream compatibility (v1.9.0)"
+section "Static · upstream compatibility"
 for _cf in docker-compose.yml compose-variants/docker-compose.local.yml; do
     # mautrix :latest follows the development branch — bridges must be pinned to releases
     assert_not_contains "$_cf" 'dock.mau.dev/mautrix/telegram:latest' "$_cf → telegram bridge pinned"
@@ -807,11 +807,16 @@ for _cf in docker-compose.yml compose-variants/docker-compose.local.yml; do
     assert_contains "$_cf" 'synapse_auto_compressor -p "$$COMPRESSOR_DB_URL" -c 500 -n 100' \
                                                                        "$_cf → auto-compressor uses short flags"
     assert_not_contains "$_cf" '--db-url'                             "$_cf → no unsupported long compressor flags"
-    # lk-jwt-service matches the user's server name, not the API host
-    assert_contains "$_cf" 'LIVEKIT_FULL_ACCESS_HOMESERVERS=${SERVER_NAME:-${MATRIX_DOMAIN}}' \
-                                                                       "$_cf → lk-jwt full-access homeserver is the server name"
+    # lk-jwt-service v0.11+ only runs as an application service of one homeserver
+    assert_contains "$_cf" 'LIVEKIT_HS_SERVER_NAME=${SERVER_NAME:-${MATRIX_DOMAIN}}' \
+                                                                       "$_cf → lk-jwt homeserver is the server name"
+    assert_contains "$_cf" 'LIVEKIT_AS_TOKEN=${LK_JWT_AS_TOKEN:-}'    "$_cf → lk-jwt appservice token"
+    assert_not_contains "$_cf" 'LIVEKIT_FULL_ACCESS_HOMESERVERS'      "$_cf → no removed LIVEKIT_FULL_ACCESS_HOMESERVERS"
+    assert_not_contains "$_cf" 'matrix-hookshot:latest'               "$_cf → hookshot pinned (:latest is a development build)"
     assert_contains "$_cf" './element-call/config.json:/app/config.json:ro' \
                                                                        "$_cf → Element Call config.json mounted"
+    assert_contains "$_cf" 'command: ["/data/config.yaml", "/data/registration.yaml"]' \
+                                                                       "$_cf → hookshot reads the generated .yaml files"
     # AUTHELIA_* env vars override config keys; AUTHELIA_JWT_SECRET maps to a deprecated key
     assert_not_contains "$_cf" 'AUTHELIA_JWT_SECRET'                  "$_cf → no deprecated AUTHELIA_JWT_SECRET env"
     assert_contains "$_cf" 'GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}' \
@@ -958,6 +963,40 @@ if [[ "$SKIP_INTEGRATION" != "true" ]]; then
     warn "Quickstart endpoint tests skipped (stack not started in SKIP_START mode)"
 fi
 
+# Scenario Q3 — quickstart.sh with Element Call, then re-runs over an existing homeserver.yaml
+section "Q3 · quickstart.sh Element Call  (config only)"
+teardown_stack
+cleanup_configs
+info "Running quickstart.sh with Element Call=y (piped stdin, SKIP_START=true)"
+printf '%s\n' "example.test" "test@example.test" "y" "n" \
+    | SKIP_START=true bash quickstart.sh
+header "Quickstart Element Call assertions"
+assert_valid_yaml "synapse/data/homeserver.yaml"
+assert_valid_yaml "appservices/lk-jwt-service.yaml"
+assert_valid_yaml "livekit/livekit.yaml"
+assert_contains "synapse/data/homeserver.yaml" "  - /appservices/lk-jwt-service.yaml" "Quickstart → lk-jwt-service registered"
+assert_contains "synapse/data/homeserver.yaml" "- type: m.livekit"                    "Quickstart → stable m.livekit transport"
+assert_contains "appservices/lk-jwt-service.yaml" \
+    "as_token: \"$(grep '^LK_JWT_AS_TOKEN=' .env | cut -d= -f2)\""                    "Quickstart → registration token matches .env"
+assert_contains "livekit/livekit.yaml" "http://lk-jwt-service:8080/sfu_webhook"       "Quickstart → LiveKit webhook"
+
+# Re-run with a bridge registered: the list must keep it and not duplicate lk-jwt-service
+sed -i '/^app_service_config_files:/a\  - /bridges/signal/config/registration.yaml' synapse/data/homeserver.yaml
+printf '%s\n' "example.test" "test@example.test" "y" "n" "y" \
+    | SKIP_START=true bash quickstart.sh >/dev/null
+[[ "$(grep -c 'lk-jwt-service.yaml' synapse/data/homeserver.yaml)" == "1" ]] \
+    && pass "Quickstart re-run → lk-jwt-service registered once" \
+    || fail "Quickstart re-run → lk-jwt-service registration duplicated or missing"
+assert_contains "synapse/data/homeserver.yaml" "/bridges/signal/config/registration.yaml" "Quickstart re-run → bridge registration kept"
+assert_valid_yaml "synapse/data/homeserver.yaml"
+
+# Re-run without Element Call and without bridges: no empty list left behind
+sed -i '/bridges\/signal/d' synapse/data/homeserver.yaml
+printf '%s\n' "example.test" "test@example.test" "n" "n" "y" \
+    | SKIP_START=true bash quickstart.sh >/dev/null
+assert_not_contains "synapse/data/homeserver.yaml" "app_service_config_files"         "Quickstart without Element Call → registration list removed"
+assert_no_file "appservices/lk-jwt-service.yaml"                                      "Quickstart without Element Call → registration file removed"
+
 # Scenario R — open registration enabled (config only, no Docker)
 section "R · Open registration enabled  (config only)"
 teardown_stack
@@ -1008,6 +1047,23 @@ assert_contains     "synapse/data/homeserver.yaml" "msc4143_enabled: true"   "Sy
 assert_contains     "synapse/data/homeserver.yaml" "matrix_rtc:"             "Synapse → matrix_rtc block present"
 assert_contains     "synapse/data/homeserver.yaml" \
     "livekit_service_url: https://rtc.example.test/livekit/jwt"              "Synapse → matrix_rtc LiveKit transport"
+assert_contains     "synapse/data/homeserver.yaml" "- type: m.livekit"       "Synapse → stable m.livekit transport"
+assert_contains     "synapse/data/homeserver.yaml" \
+    "url: wss://rtc.example.test/livekit/sfu"                                "Synapse → transport url matches LIVEKIT_URL"
+assert_contains     "synapse/data/homeserver.yaml" "advertise_msc4195_stable: true" "Synapse → stable LiveKit endpoints advertised"
+assert_contains     "synapse/data/homeserver.yaml" "msc4502_enabled: true"   "Synapse → MSC4502 enabled for lk-jwt-service"
+assert_contains     "synapse/data/homeserver.yaml" "msc4512_enabled: true"   "Synapse → MSC4512 enabled for lk-jwt-service"
+assert_not_contains "synapse/data/homeserver.yaml" "msc4222_enabled"         "Synapse → no removed msc4222 flag"
+assert_contains     "synapse/data/homeserver.yaml" "  - /appservices/lk-jwt-service.yaml" "Synapse → lk-jwt-service registered"
+assert_valid_yaml   "synapse/data/homeserver.yaml"
+assert_file "appservices/lk-jwt-service.yaml"                             "appservices/lk-jwt-service.yaml generated"
+assert_valid_yaml   "appservices/lk-jwt-service.yaml"
+assert_matches ".env" "^LK_JWT_AS_TOKEN=[0-9a-f]{64}$"                    ".env → LK_JWT_AS_TOKEN generated"
+assert_contains     "appservices/lk-jwt-service.yaml" \
+    "as_token: \"$(grep '^LK_JWT_AS_TOKEN=' .env | cut -d= -f2)\""        "lk-jwt-service registration → as_token matches .env"
+assert_contains     "appservices/lk-jwt-service.yaml" \
+    "hs_token: \"$(grep '^LK_JWT_HS_TOKEN=' .env | cut -d= -f2)\""        "lk-jwt-service registration → hs_token matches .env"
+assert_contains     "livekit/livekit.yaml" "http://lk-jwt-service:8080/sfu_webhook" "LiveKit → webhook to lk-jwt-service"
 assert_contains     "synapse/data/homeserver.yaml" "max_event_delay_duration: 24h" "Synapse → delayed events enabled"
 assert_not_contains "synapse/data/homeserver.yaml" "msc3266_enabled"         "Synapse → no removed msc3266 flag"
 assert_not_contains "synapse/data/homeserver.yaml" "msc4140_enabled"         "Synapse → no non-existent msc4140 flag"
@@ -1019,6 +1075,87 @@ assert_contains     "element-call/config.json" \
 # Issue #20: LIVEKIT_SECRET must be pure hex (go-jose requires it; base64 causes JWT signing errors)
 assert_matches ".env" "^LIVEKIT_SECRET=[0-9a-f]{64}$"                    ".env → LIVEKIT_SECRET is 64-char hex"
 assert_valid_yaml "livekit/livekit.yaml"
+
+# Scenario EL — Element Call + hookshot with live stack. lk-jwt-service v0.11+ exits
+# unless it is wired up as a Synapse application service, which config checks can't show.
+section "EL · Element Call and hookshot  (live)"
+teardown_stack
+cleanup_configs
+if ! sudo docker ps &>/dev/null 2>&1; then
+    warn "Docker not available — skipping Scenario EL (requires live stack)"
+else
+    info "Running deploy.sh with Element Call=y, hookshot=y (piped stdin)"
+    # Same prompt order as Scenario E, with hookshot (answer 6) enabled
+    printf '%s\n' "1" "" "y" "n" "n" "y" "n" "" "n" "1" "" \
+        | bash deploy.sh
+
+    if [[ "$SKIP_INTEGRATION" == "true" ]]; then
+        warn "Skipping live Element Call checks (SKIP_INTEGRATION=true)"
+    else
+        header "Element Call live checks"
+        # Runs curl in the Synapse container; prints the body, then the status on its own line
+        _el_curl() { sudo docker exec matrix-synapse curl -s --max-time 20 -w '\n%{http_code}' "$@" 2>/dev/null || true; }
+
+        _el_health=""
+        for _el_try in $(seq 1 24); do
+            _el_health=$(_el_curl http://localhost:8008/health)
+            [[ "$_el_health" == OK* ]] && break
+            sleep 5
+        done
+        [[ "$_el_health" == OK* ]] \
+            && pass "Synapse healthy with the lk-jwt-service registration loaded" \
+            || fail "Synapse not healthy with Element Call enabled (got: '${_el_health}')"
+
+        _el_jwt=$(_el_curl http://lk-jwt-service:8080/healthz | tail -1)
+        [[ "$_el_jwt" == "200" ]] \
+            && pass "lk-jwt-service running (/healthz → 200)" \
+            || { fail "lk-jwt-service not running (/healthz → ${_el_jwt})"; sudo docker logs --tail 5 matrix-lk-jwt 2>&1 || true; }
+        for _el_c in matrix-lk-jwt matrix-livekit matrix-element-call matrix-hookshot; do
+            _el_state=$(sudo docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "$_el_c" 2>/dev/null || true)
+            [[ "$_el_state" == "running restarts=0" ]] \
+                && pass "${_el_c} running without restarts" \
+                || fail "${_el_c} state: ${_el_state:-missing}"
+        done
+
+        # Real user token, to go through Synapse the way a client does
+        sudo docker exec matrix-mas mas-cli manage register-user --yes \
+            --password 'Rtc-Test-Pw-4711' rtctest >/dev/null 2>&1 || true
+        _el_token=$(sudo docker exec matrix-mas mas-cli manage issue-compatibility-token rtctest 2>&1 \
+            | grep -oE 'mct_[A-Za-z0-9_]+' | head -1 || true)
+        [[ -n "$_el_token" ]] && pass "MAS issued a test user token" || fail "MAS did not issue a test user token"
+        _el_auth=(-H "Authorization: Bearer ${_el_token}")
+
+        _el_transports=$(_el_curl "${_el_auth[@]}" http://localhost:8008/_matrix/client/v1/rtc/transports)
+        echo "$_el_transports" | grep -q '"m.livekit"' \
+            && pass "Synapse /v1/rtc/transports advertises m.livekit" \
+            || fail "Synapse /v1/rtc/transports lacks m.livekit (got: '${_el_transports}')"
+
+        _el_room=$(_el_curl "${_el_auth[@]}" -X POST -d '{}' http://localhost:8008/_matrix/client/v3/createRoom \
+            | grep -oE '![^"]+' | head -1 || true)
+        [[ -n "$_el_room" ]] && pass "Test room created" || fail "Could not create a test room"
+        # Full chain: Synapse proxies to lk-jwt-service, which checks room membership
+        # via Synapse, creates the room on the LiveKit SFU and signs a token
+        _el_jwt=$(_el_curl "${_el_auth[@]}" -X POST -H 'Content-Type: application/json' \
+            -d "{\"room_id\":\"${_el_room}\",\"slot_id\":\"m.call#room\",\"url\":\"wss://rtc.example.test/livekit/sfu\",\"member_id\":\"test\"}" \
+            http://localhost:8008/_matrix/client/v1/rtc/livekit/get_token)
+        [[ "$(echo "$_el_jwt" | tail -1)" == "200" ]] && echo "$_el_jwt" | grep -q 'eyJ' \
+            && pass "LiveKit token issued through Synapse → lk-jwt-service → LiveKit" \
+            || { fail "No LiveKit token issued (got: '${_el_jwt}')"; sudo docker logs --tail 15 matrix-lk-jwt 2>&1 || true; }
+        _el_out=$(_el_curl "${_el_auth[@]}" -X POST -H 'Content-Type: application/json' \
+            -d '{"room_id":"!notjoined:example.test","slot_id":"m.call#room","url":"wss://rtc.example.test/livekit/sfu","member_id":"test"}' \
+            http://localhost:8008/_matrix/client/v1/rtc/livekit/get_token | tail -1)
+        [[ "$_el_out" =~ ^4 ]] \
+            && pass "Token refused for a room the user is not in (HTTP ${_el_out})" \
+            || fail "Token request for a foreign room was not refused (HTTP ${_el_out})"
+
+        header "Hookshot live checks"
+        # Generic webhooks are only routed under /webhook/<id> (hookshot 7.7.0 dropped /)
+        _el_hook=$(_el_curl -X POST -H 'Content-Type: application/json' -d '{"text":"x"}' http://hookshot:9000/webhook/unknown-id)
+        echo "$_el_hook" | grep -qi 'webhook\|hook not found' \
+            && pass "hookshot routes /webhook/<id> to the generic webhook handler" \
+            || fail "hookshot does not handle /webhook/<id> (got: '${_el_hook}')"
+    fi
+fi
 
 # Scenario C — open registration enabled with live stack (endpoint tests)
 run_scenario \
@@ -1261,9 +1398,14 @@ printf '%s\n' "1" "" "n" "y" "y" "y" "n" "" "n" "1" "" \
 header "Hookshot / FluffyChat / Grafana assertions"
 assert_file "hookshot/registration.yaml"                                    "hookshot/registration.yaml generated"
 assert_valid_yaml "hookshot/registration.yaml"
+assert_valid_yaml "hookshot/config.yaml"
+assert_file "hookshot/passkey.pem"                                          "hookshot/passkey.pem generated (required to start)"
+assert_contains "hookshot/config.yaml" "passFile: /data/passkey.pem"        "Hookshot → passFile points at the mounted key"
 assert_contains     "hookshot/registration.yaml" "receive_ephemeral: true"  "Hookshot registration → receive_ephemeral (hookshot 7.4.3+)"
 assert_not_contains "hookshot/registration.yaml" "push_ephemeral"           "Hookshot registration → no legacy push_ephemeral flags"
 assert_contains "synapse/data/homeserver.yaml" "/appservices/hookshot.yaml" "Synapse → hookshot registration loaded"
+assert_contains "hookshot/config.yaml" "urlPrefix: https://hooks.example.test/webhook/" "Hookshot → generic webhook URLs use /webhook/ (7.7.0+)"
+assert_not_contains "synapse/data/homeserver.yaml" "lk-jwt-service"         "Synapse → no lk-jwt-service registration without Element Call"
 assert_file "fluffychat/config.json"                                        "fluffychat/config.json generated"
 assert_valid_json "fluffychat/config.json"
 assert_contains     "fluffychat/config.json" '"defaultHomeserver": "matrix.example.test"' "FluffyChat config → defaultHomeserver (camelCase key)"
@@ -1291,11 +1433,11 @@ else
     _br_dir=$(mktemp -d "$PWD/.bridge-test.XXXXXX")
     _br_ok=true
     declare -A _br_images=(
-        [telegram]="dock.mau.dev/mautrix/telegram:v26.10"
-        [whatsapp]="dock.mau.dev/mautrix/whatsapp:v26.10"
-        [signal]="dock.mau.dev/mautrix/signal:v26.10"
-        [slack]="dock.mau.dev/mautrix/slack:v26.10"
-        [discord]="dock.mau.dev/mautrix/discord:v0.7.7"
+        [telegram]="dock.mau.dev/mautrix/telegram:v26.12"
+        [whatsapp]="dock.mau.dev/mautrix/whatsapp:v26.12"
+        [signal]="dock.mau.dev/mautrix/signal:v26.12"
+        [slack]="dock.mau.dev/mautrix/slack:v26.12"
+        [discord]="dock.mau.dev/mautrix/discord:v0.7.8"
     )
     # Defaults must match the compose file, so a version bump updates both
     for _b in "${!_br_images[@]}"; do

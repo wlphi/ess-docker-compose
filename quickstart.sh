@@ -90,6 +90,8 @@ POSTGRES_PASSWORD=$(gen_secret)
 MAS_SECRET_KEY=$(gen_hex)
 SYNAPSE_SHARED_SECRET=$(gen_secret)
 $USE_ELEMENT_CALL && LIVEKIT_SECRET=$(gen_secret) || LIVEKIT_SECRET=""
+$USE_ELEMENT_CALL && LK_JWT_AS_TOKEN=$(gen_hex) || LK_JWT_AS_TOKEN=""
+$USE_ELEMENT_CALL && LK_JWT_HS_TOKEN=$(gen_hex) || LK_JWT_HS_TOKEN=""
 ok "Secrets ready"
 
 info "Generating MAS signing key..."
@@ -134,6 +136,8 @@ MAS_DATABASE_URL=postgresql://synapse:${POSTGRES_PASSWORD}@postgres/mas
 MAS_SECRET_KEY=${MAS_SECRET_KEY}
 
 LIVEKIT_SECRET=${LIVEKIT_SECRET}
+LK_JWT_AS_TOKEN=${LK_JWT_AS_TOKEN}
+LK_JWT_HS_TOKEN=${LK_JWT_HS_TOKEN}
 
 TZ=UTC
 
@@ -384,6 +388,12 @@ room:
 
 keys:
   livekit-key: ${LIVEKIT_SECRET}
+
+# Tells lk-jwt-service when participants drop off, so they don't linger in calls
+webhook:
+  api_key: livekit-key
+  urls:
+    - http://lk-jwt-service:8080/sfu_webhook
 EOF
     ok "LiveKit config written"
 fi
@@ -468,13 +478,22 @@ if $USE_ELEMENT_CALL; then
 
 experimental_features:
   msc4143_enabled: true
-  # state_after in /sync (MSC4222) — stable in Synapse 1.164+, flag needed until then
-  msc4222_enabled: true
+  # lk-jwt-service application service: membership look-ups (MSC4502) and
+  # proxying of /rtc/livekit/* (MSC4512)
+  msc4502_enabled: true
+  msc4512_enabled: true
 
 matrix_rtc:
+  # url must be identical to LIVEKIT_URL of lk-jwt-service
   transports:
-    - type: livekit
+    - type: m.livekit
+      url: wss://${RTC_DOMAIN}/livekit/sfu
       livekit_service_url: https://${RTC_DOMAIN}/livekit/jwt
+    # Deprecated type, for clients without m.livekit support
+    - type: livekit
+      url: wss://${RTC_DOMAIN}/livekit/sfu
+      livekit_service_url: https://${RTC_DOMAIN}/livekit/jwt
+  advertise_msc4195_stable: true
 
 max_event_delay_duration: 24h
 
@@ -482,6 +501,37 @@ rc_delayed_event_mgmt:
   per_second: 1
   burst_count: 20
 EOF
+fi
+
+# Register lk-jwt-service as an application service. An existing list (bridges
+# from an earlier install) is kept.
+rm -f appservices/lk-jwt-service.yaml
+sed -i '/^  - \/appservices\/lk-jwt-service\.yaml$/d' synapse/data/homeserver.yaml
+if $USE_ELEMENT_CALL; then
+    cat > appservices/lk-jwt-service.yaml << EOF
+id: lk-jwt-service
+url: null
+as_token: "${LK_JWT_AS_TOKEN}"
+hs_token: "${LK_JWT_HS_TOKEN}"
+sender_localpart: _lk_jwt_service
+
+namespaces:
+  users:
+    - regex: ".*"
+      exclusive: false
+
+io.element.msc4502.scopes: ["urn:matrix:client:io.element.msc4502:rooms:is_joined"]
+io.element.msc4512.proxy_prefix: "rtc/livekit"
+io.element.msc4512.proxy_url: "http://lk-jwt-service:8080"
+EOF
+    if grep -q '^app_service_config_files:' synapse/data/homeserver.yaml; then
+        sed -i '/^app_service_config_files:/a\  - /appservices/lk-jwt-service.yaml' synapse/data/homeserver.yaml
+    else
+        printf '\napp_service_config_files:\n  - /appservices/lk-jwt-service.yaml\n' >> synapse/data/homeserver.yaml
+    fi
+elif ! grep -A1 '^app_service_config_files:' synapse/data/homeserver.yaml | grep -q '^  - '; then
+    # Don't leave an empty list behind
+    sed -i '/^app_service_config_files:/d' synapse/data/homeserver.yaml
 fi
 
 ok "Synapse config patched"
@@ -687,7 +737,7 @@ if [[ "${SKIP_START:-false}" == "true" ]]; then
 else
 
 info "Building Synapse image..."
-sudo docker compose build synapse
+sudo docker compose build --pull synapse
 ok "Synapse image ready"
 
 info "Starting PostgreSQL..."

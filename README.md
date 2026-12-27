@@ -185,8 +185,9 @@ docker compose logs -f [service]
 # Restart a service
 docker compose restart synapse
 
-# Update all images
-docker compose pull && docker compose up -d
+# Update all images (add your --profile flags to pull and up)
+docker compose build --pull synapse   # built locally: `pull` does not update it
+docker compose pull --ignore-buildable && docker compose up -d
 
 # Bridge logs
 docker compose logs mautrix-whatsapp
