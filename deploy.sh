@@ -92,9 +92,9 @@ EXISTING_DATA=""
 PRESERVED_CLIENT_SECRET=""  # Will store existing CLIENT_SECRET to preserve Authelia integration
 
 if [[ "${SKIP_START:-false}" != "true" ]]; then
-[[ -d "postgres/data" ]] && [[ "$(ls -A postgres/data 2>/dev/null)" ]] && EXISTING_DATA="${EXISTING_DATA}postgres/data "
+[[ -d "postgres/data" ]] && [[ "$(sudo ls -A postgres/data 2>/dev/null)" ]] && EXISTING_DATA="${EXISTING_DATA}postgres/data "
 [[ -d "synapse/data" ]] && [[ -f "synapse/data/homeserver.yaml" ]] && EXISTING_DATA="${EXISTING_DATA}synapse/data "
-[[ -d "mas/data" ]] && [[ "$(ls -A mas/data 2>/dev/null)" ]] && EXISTING_DATA="${EXISTING_DATA}mas/data "
+[[ -d "mas/data" ]] && [[ "$(sudo ls -A mas/data 2>/dev/null)" ]] && EXISTING_DATA="${EXISTING_DATA}mas/data "
 fi
 
 if [[ -n "$EXISTING_DATA" ]]; then
@@ -103,8 +103,19 @@ if [[ -n "$EXISTING_DATA" ]]; then
         echo -e "  • $dir"
     done
     echo ""
-    echo -e "${YELLOW}Automatically cleaning to prevent password mismatch issues...${NC}"
-    echo -e "${YELLOW}(Old database passwords won't match new deployment)${NC}"
+    echo -e "${RED}deploy.sh is for new installations. Continuing PERMANENTLY DELETES:${NC}"
+    echo -e "  • the PostgreSQL database: all accounts, rooms and messages"
+    echo -e "  • MAS data, bridge configurations, Caddy certificates and Docker volumes"
+    echo ""
+    echo -e "To upgrade an existing server instead, see \"Updating images\" in BUGFIXES.md."
+    echo ""
+    _confirm=""
+    read -r -p "Type 'delete' to erase this data and start over [default: abort]: " _confirm || true
+    if [[ "$_confirm" != "delete" ]]; then
+        echo ""
+        echo -e "${GREEN}✓${NC} Aborted — nothing was changed."
+        exit 1
+    fi
     echo ""
 
     # Extract CLIENT_SECRET before cleanup to preserve Authelia integration

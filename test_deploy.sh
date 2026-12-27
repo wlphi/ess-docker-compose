@@ -1170,6 +1170,33 @@ else
     fi
 fi
 
+# Scenario X — deploy.sh must not delete an existing deployment without confirmation
+section "X · Existing data is kept unless deletion is confirmed"
+teardown_stack
+cleanup_configs
+if ! sudo docker ps &>/dev/null 2>&1; then
+    warn "Docker not available — skipping Scenario X (config-only mode never deletes data)"
+else
+    mkdir -p postgres/data
+    echo keep > postgres/data/marker
+    echo "OLD=1" > .env
+    # First answer is the deployment type (1 = local), the next one the confirmation:
+    # declined, "y" (not enough), the answers of an unattended fresh install, end of input
+    for _x_in in '1\nn\n' '1\ny\n' '1\n\ny\ny\n' '1\n'; do
+        _x_rc=0
+        # shellcheck disable=SC2059
+        printf "$_x_in" | bash deploy.sh >/tmp/deploy_output_x.log 2>&1 || _x_rc=$?
+        [[ "$_x_rc" == "1" ]] && grep -q "nothing was changed" /tmp/deploy_output_x.log \
+            && pass "deploy.sh aborts on existing data (input: '${_x_in}')" \
+            || fail "deploy.sh did not abort on existing data (input: '${_x_in}', exit ${_x_rc})"
+        assert_contains "postgres/data/marker" "keep"  "  database directory untouched"
+        assert_contains ".env" "OLD=1"                 "  .env untouched"
+    done
+    # Confirmed: the old database goes (input ends there, so nothing is deployed)
+    printf '1\ndelete\n' | bash deploy.sh >/tmp/deploy_output_x.log 2>&1 || true
+    assert_no_file "postgres/data/marker" "deploy.sh deletes existing data after typing 'delete'"
+fi
+
 # Scenario C — open registration enabled with live stack (endpoint tests)
 run_scenario \
     "C · Open registration  (@user:example.test, live)" \

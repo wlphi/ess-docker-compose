@@ -385,7 +385,7 @@ curl -X POST https://hooks.yourdomain.com/webhook/YOUR_TOKEN \
 ### Troubleshooting hookshot
 
 - **Container keeps restarting with `ENOENT`** — older deployments have no `passkey.pem`; see [BUGFIXES.md](BUGFIXES.md#hookshot-never-started)
-- **`Unrecognised token`** — the `as_token` in `hookshot/registration.yaml` doesn't match `appservices/hookshot.yaml`; re-run `deploy.sh` or regenerate manually
+- **`Unrecognised token`** — the `as_token` in `hookshot/registration.yaml` doesn't match `appservices/hookshot.yaml`; copy it over with `cp hookshot/registration.yaml appservices/hookshot.yaml` and restart Synapse and hookshot
 - **`Connection refused` on webhook URL** — verify the `hookshot` profile is active and the Caddyfile has a `hooks.yourdomain.com` block
 - **GitHub webhooks not firing** — check that the GitHub App webhook URL points to `https://hooks.yourdomain.com/github/webhook` and is active (hookshot 7.7.0 rejects payloads sent to `/`; GitLab and Jira use `/gitlab/webhook` and `/jira/webhook`)
 - **Existing deployments**: if `appservices/hookshot.yaml` still has `push_ephemeral`, replace those lines with `receive_ephemeral: true` and restart Synapse and hookshot

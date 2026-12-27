@@ -407,7 +407,7 @@ head -2 .env
 # If postgres/data is OLDER than .env, you have a mismatch!
 ```
 
-### Solution 1: Clean Slate (Recommended)
+### Solution 1: Clean Slate (new installations only — deletes all accounts and messages)
 ```bash
 # Stop all services
 docker compose down
@@ -419,7 +419,7 @@ sudo rm -rf postgres/data synapse/data mas/data mas/certs caddy/data caddy/confi
 ./quickstart.sh   # or ./deploy.sh
 ```
 
-### Solution 2: Manual Password Update (Preserves Data)
+### Solution 2: Manual Password Update (existing servers — preserves data)
 ```bash
 # Get the new password from .env
 source .env
@@ -436,7 +436,7 @@ docker compose restart
 ```
 
 ### Prevention
-Both `quickstart.sh` and `deploy.sh` detect existing data directories and warn before proceeding. `quickstart.sh` explicitly wipes `postgres/data` when the user confirms, preventing the mismatch.
+Both `quickstart.sh` and `deploy.sh` detect existing data directories, and only wipe `postgres/data` after you confirm.
 
 ### Why This Happens
 - Docker volumes and bind mounts persist even after `docker compose down`
@@ -673,7 +673,7 @@ mautrix-telegram v26.04 (2026-04-16) replaced the Python bridge with the Go brid
 v26.10 (2026-10-16) also removed the Python → Go database migration: existing Python installs must run v26.04–v26.09 once before upgrading. See [BRIDGE_SETUP_GUIDE.md](BRIDGE_SETUP_GUIDE.md#upgrading-from-the-python-telegram-bridge).
 
 ### mautrix `:latest` follows the development branch
-mautrix publishes `:latest` from the main branch, not from releases. The bridge images are now pinned to release tags (`v26.10`, Discord `v0.7.7`). Existing `.env` files from older `deploy.sh` runs still contain `*_IMAGE=...:latest` — update them or re-run `deploy.sh`.
+mautrix publishes `:latest` from the main branch, not from releases. The bridge images are now pinned to release tags (`v26.10`, Discord `v0.7.7`). Existing `.env` files from older `deploy.sh` runs still contain `*_IMAGE=...:latest` — update them by hand. Don't re-run `deploy.sh` for this: it deletes the database.
 
 ### Bridge domain must be the server name
 `setup-bridges.sh` used `MATRIX_DOMAIN` (the API host, e.g. `matrix.example.com`) as `homeserver.domain`, for permissions and for the double puppet secret. With short Matrix IDs (`@user:example.com`, the `deploy.sh` default) bridges rejected every user. It now uses `SERVER_NAME`.
@@ -704,7 +704,7 @@ Element Call v0.24.0 (2026-08-18) removed `.well-known` transport discovery and 
 Embedded calls from Element Web and Element X still fall back to `org.matrix.msc4143.rtc_foci` in `.well-known/matrix/client`, which is kept. Synapse 1.161 added a newer `url` transport field (SFU WebSocket URL), but clients that support it expect lk-jwt-service to run as an appservice (unstable MSC4195/MSC4502/MSC4512), so this stack lists only `livekit_service_url`.
 
 ### Synapse metrics listener was never added
-Current `synapse generate` writes the client listener in a different YAML layout (`    - compress: false` instead of `        compress: false`). The metrics listener was inserted after that line, so on real deployments it was silently skipped and Prometheus had nothing to scrape on port 9000 (config-only tests used a hand-written stub in the old layout and still passed). The listener is now inserted directly under `listeners:`. Re-run `deploy.sh`/`quickstart.sh`, or add it manually:
+Current `synapse generate` writes the client listener in a different YAML layout (`    - compress: false` instead of `        compress: false`). The metrics listener was inserted after that line, so on real deployments it was silently skipped and Prometheus had nothing to scrape on port 9000 (config-only tests used a hand-written stub in the old layout and still passed). The listener is now inserted directly under `listeners:`. On an existing deployment, add it manually (re-running `deploy.sh` or `quickstart.sh` deletes the database):
 
 ```yaml
 listeners:
@@ -927,6 +927,8 @@ Released on 2026-12-17 unless noted. Update all of them; no configuration change
 | Grafana | 13.4.1 (2026-12-22) | Multiple CVEs |
 
 ### Updating images
+
+**Never re-run `deploy.sh` or `quickstart.sh` to update.** They are for new installations and delete the database, including all accounts and messages.
 
 `docker compose pull` does **not** update Synapse: its image is built locally from `synapse/Dockerfile`, so it has to be rebuilt with `--pull`. `pull` and `up` only cover services whose profile is listed in `COMPOSE_PROFILES` in `.env` (see [section 13](#optional-services-are-selected-in-env)). Most images track `latest`; the mautrix bridges and hookshot are pinned to release tags. If your `.env` sets `*_IMAGE` variables, update pinned versions there, since they override the compose defaults.
 
