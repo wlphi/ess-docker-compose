@@ -19,12 +19,12 @@ A self-hosted Matrix server stack with modern OIDC authentication, web clients, 
 - [PostgreSQL 16](https://www.postgresql.org/) — Database
 - [Caddy](https://caddyserver.com/) — Reverse proxy with automatic HTTPS
 
-### Optional: FluffyChat (`--profile fluffychat`)
+### Optional: FluffyChat (profile `fluffychat`)
 
 - [FluffyChat](https://fluffychat.im/) — Alternative Matrix web client with a friendly UI
   - Also registers FluffyChat as an OIDC client in MAS, which fixes the cross-signing reset "continue" button
 
-### Optional: Element Call (`--profile element-call`)
+### Optional: Element Call (profile `element-call`)
 
 - [LiveKit](https://livekit.io/) — WebRTC SFU media server (self-hosted, media stays on your server)
 - [lk-jwt-service](https://github.com/element-hq/lk-jwt-service) — LiveKit token issuer
@@ -39,17 +39,17 @@ Always available (start with the stack, set up via `setup-bridges.sh`):
 - [mautrix-discord](https://github.com/mautrix/discord) — Discord bridge (legacy mautrix-go bridge)
 - [mautrix-slack](https://github.com/mautrix/slack) — Slack bridge (Go megabridge — Megaslack)
 
-Optional (`--profile hookshot`):
+Optional (profile `hookshot`):
 - [matrix-hookshot](https://github.com/matrix-org/matrix-hookshot) — GitHub, GitLab, JIRA, RSS, and generic webhook integrations
 
-### Optional: Monitoring (`--profile monitoring`)
+### Optional: Monitoring (profile `monitoring`)
 
 - [Prometheus](https://prometheus.io/) — Metrics collection (scrapes Synapse at `:9000/metrics`)
 - [Grafana](https://grafana.com/) — Dashboard visualization (Synapse dashboard pre-provisioned)
 
 ### Optional: Upstream OIDC
 
-- [Authelia](https://www.authelia.com/) — SSO / identity provider with 2FA (`--profile authelia`)
+- [Authelia](https://www.authelia.com/) — SSO / identity provider with 2FA (profile `authelia`)
 - Any OIDC-compliant provider — Authentik, Keycloak, Zitadel, etc. (no extra containers)
 
 ## Quick Start
@@ -119,7 +119,7 @@ Advanced deployment — three modes via interactive menu:
 SSO options (prompted during `deploy.sh`):
 
 1. None — MAS handles passwords directly
-2. Authelia — full SSO with 2FA via `--profile authelia`
+2. Authelia — full SSO with 2FA via the `authelia` profile
 3. Other OIDC — Authentik, Keycloak, Zitadel, or any OIDC-compliant provider (no extra containers)
 
 ## Element Call
@@ -186,15 +186,16 @@ docker compose logs -f [service]
 docker compose restart synapse
 
 # Update all images
-docker compose pull && docker compose up -d
+docker compose build --pull synapse   # built locally: `pull` does not update it
+docker compose pull --ignore-buildable && docker compose up -d
 
 # Bridge logs
 docker compose logs mautrix-whatsapp
 docker compose logs mautrix-discord
 
 # Monitoring
-docker compose --profile monitoring logs -f prometheus
-docker compose --profile monitoring logs -f grafana
+docker compose logs -f prometheus
+docker compose logs -f grafana
 ```
 
 ## Data Directories

@@ -16,6 +16,8 @@ mas/config/config.yaml
 element/config/config.json
 element-call/config.json
 fluffychat/config.json
+hookshot/config.yaml
+hookshot/registration.yaml
 synapse/data/homeserver.yaml
 synapse/data/homeserver.yaml.bak
 synapse/data/*.signing.key

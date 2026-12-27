@@ -97,13 +97,13 @@ rc_login:
 
 # Federation settings
 # Adjust based on your federation requirements
-federation_domain_whitelist: []  # Empty = allow all
+# Unset = federate with everyone. An empty list ([]) blocks ALL federation.
 # federation_domain_whitelist:
 #   - matrix.org
 #   - example.com
 
-# Uncomment to disable federation entirely
-# federation_enabled: false
+# To disable federation entirely:
+# federation_domain_whitelist: []
 
 # URL preview settings (optional)
 url_preview_enabled: false

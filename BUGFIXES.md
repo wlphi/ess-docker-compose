@@ -15,6 +15,7 @@ This document captures all the critical issues encountered during deployment and
 10. [DNS Resolution and TLS Certificate Trust Issues](#10-dns-resolution-and-tls-certificate-trust-issues)
 11. [FluffyChat Cross-Signing Setup with MAS](#11-fluffychat-cross-signing-setup-with-mas)
 12. [Upstream Breaking Changes (October 2026)](#12-upstream-breaking-changes-october-2026)
+13. [Upstream Breaking Changes (December 2026)](#13-upstream-breaking-changes-december-2026)
 
 ---
 
@@ -406,7 +407,7 @@ head -2 .env
 # If postgres/data is OLDER than .env, you have a mismatch!
 ```
 
-### Solution 1: Clean Slate (Recommended)
+### Solution 1: Clean Slate (new installations only — deletes all accounts and messages)
 ```bash
 # Stop all services
 docker compose down
@@ -418,7 +419,7 @@ sudo rm -rf postgres/data synapse/data mas/data mas/certs caddy/data caddy/confi
 ./quickstart.sh   # or ./deploy.sh
 ```
 
-### Solution 2: Manual Password Update (Preserves Data)
+### Solution 2: Manual Password Update (existing servers — preserves data)
 ```bash
 # Get the new password from .env
 source .env
@@ -435,7 +436,7 @@ docker compose restart
 ```
 
 ### Prevention
-Both `quickstart.sh` and `deploy.sh` detect existing data directories and warn before proceeding. `quickstart.sh` explicitly wipes `postgres/data` when the user confirms, preventing the mismatch.
+Both `quickstart.sh` and `deploy.sh` detect existing data directories, and only wipe `postgres/data` after you confirm.
 
 ### Why This Happens
 - Docker volumes and bind mounts persist even after `docker compose down`
@@ -672,12 +673,12 @@ mautrix-telegram v26.04 (2026-04-16) replaced the Python bridge with the Go brid
 v26.10 (2026-10-16) also removed the Python → Go database migration: existing Python installs must run v26.04–v26.09 once before upgrading. See [BRIDGE_SETUP_GUIDE.md](BRIDGE_SETUP_GUIDE.md#upgrading-from-the-python-telegram-bridge).
 
 ### mautrix `:latest` follows the development branch
-mautrix publishes `:latest` from the main branch, not from releases. The bridge images are now pinned to release tags (`v26.10`, Discord `v0.7.7`). Existing `.env` files from older `deploy.sh` runs still contain `*_IMAGE=...:latest` — update them or re-run `deploy.sh`.
+mautrix publishes `:latest` from the main branch, not from releases. The bridge images are now pinned to release tags (`v26.10`, Discord `v0.7.7`). Existing `.env` files from older `deploy.sh` runs still contain `*_IMAGE=...:latest` — update them by hand. Don't re-run `deploy.sh` for this: it deletes the database.
 
 ### Bridge domain must be the server name
 `setup-bridges.sh` used `MATRIX_DOMAIN` (the API host, e.g. `matrix.example.com`) as `homeserver.domain`, for permissions and for the double puppet secret. With short Matrix IDs (`@user:example.com`, the `deploy.sh` default) bridges rejected every user. It now uses `SERVER_NAME`.
 
-The same applied to lk-jwt-service: `LIVEKIT_FULL_ACCESS_HOMESERVERS` must list the **server name**, since lk-jwt-service matches it against the user's Matrix ID.
+The same applied to lk-jwt-service: `LIVEKIT_FULL_ACCESS_HOMESERVERS` must list the **server name**, since lk-jwt-service matches it against the user's Matrix ID. (Superseded by v0.11.0, see [section 13](#13-upstream-breaking-changes-december-2026).)
 
 ### FluffyChat ignores snake_case config keys
 FluffyChat's `config.json` uses camelCase keys (`defaultHomeserver`, `presetHomeserver`). The `default_homeserver` / `homeserver_list` keys written previously were ignored, so FluffyChat defaulted to matrix.org. `presetHomeserver` (FluffyChat 2.5+) locks the web app to this server.
@@ -703,7 +704,7 @@ Element Call v0.24.0 (2026-08-18) removed `.well-known` transport discovery and 
 Embedded calls from Element Web and Element X still fall back to `org.matrix.msc4143.rtc_foci` in `.well-known/matrix/client`, which is kept. Synapse 1.161 added a newer `url` transport field (SFU WebSocket URL), but clients that support it expect lk-jwt-service to run as an appservice (unstable MSC4195/MSC4502/MSC4512), so this stack lists only `livekit_service_url`.
 
 ### Synapse metrics listener was never added
-Current `synapse generate` writes the client listener in a different YAML layout (`    - compress: false` instead of `        compress: false`). The metrics listener was inserted after that line, so on real deployments it was silently skipped and Prometheus had nothing to scrape on port 9000 (config-only tests used a hand-written stub in the old layout and still passed). The listener is now inserted directly under `listeners:`. Re-run `deploy.sh`/`quickstart.sh`, or add it manually:
+Current `synapse generate` writes the client listener in a different YAML layout (`    - compress: false` instead of `        compress: false`). The metrics listener was inserted after that line, so on real deployments it was silently skipped and Prometheus had nothing to scrape on port 9000 (config-only tests used a hand-written stub in the old layout and still passed). The listener is now inserted directly under `listeners:`. On an existing deployment, add it manually (re-running `deploy.sh` or `quickstart.sh` deletes the database):
 
 ```yaml
 listeners:
@@ -719,6 +720,92 @@ listeners:
 
 ### MAS leftovers from the msc3861 era
 Since Synapse 1.157 removed `experimental_features.msc3861`, the stable `matrix_authentication_service` section (MAS 0.20+) is the only integration. It authenticates with `matrix.secret`, so the `0000000000000000000SYNAPSE` client in the MAS config is no longer needed. `policy.data.registration.enabled` was never a MAS policy key; registration is controlled by `account.password_registration_enabled`.
+
+---
+
+## 13. Upstream Breaking Changes (December 2026)
+
+Handled by `deploy.sh`, `quickstart.sh` and `setup-bridges.sh`; the steps below are for existing deployments and manual setups.
+
+### lk-jwt-service only runs as an application service
+
+lk-jwt-service v0.11.0 (2026-12-09) removed standalone mode and `LIVEKIT_FULL_ACCESS_HOMESERVERS`. With the old configuration the container restarts forever and calls fail:
+
+```
+The app service token(s) (LIVEKIT_AS_TOKEN/LIVEKIT_HS_TOKEN or LIVEKIT_AS_REGISTRATION_FILE) and LIVEKIT_HS_SERVER_NAME must be set.
+```
+
+To migrate (needs Synapse 1.167 or later):
+
+1. Update `docker-compose.yml`, then add two tokens to `.env`, each generated with `openssl rand -hex 32`:
+   ```bash
+   LK_JWT_AS_TOKEN=<token 1>
+   LK_JWT_HS_TOKEN=<token 2>
+   ```
+2. Create `appservices/lk-jwt-service.yaml` with the same tokens:
+   ```yaml
+   id: lk-jwt-service
+   url: null
+   as_token: "<token 1>"
+   hs_token: "<token 2>"
+   sender_localpart: _lk_jwt_service
+
+   namespaces:
+     users:
+       - regex: ".*"
+         exclusive: false
+
+   io.element.msc4502.scopes: ["urn:matrix:client:io.element.msc4502:rooms:is_joined"]
+   io.element.msc4512.proxy_prefix: "rtc/livekit"
+   io.element.msc4512.proxy_url: "http://lk-jwt-service:8080"
+   ```
+3. In `homeserver.yaml`, add `- /appservices/lk-jwt-service.yaml` to `app_service_config_files`, and update `experimental_features` and `matrix_rtc` as shown in [SETUP.md](SETUP.md#synapsedatahomeserveryaml).
+4. Add the webhook to `livekit/livekit.yaml`, so that participants who drop off don't linger in calls:
+   ```yaml
+   webhook:
+     api_key: livekit-key
+     urls:
+       - http://lk-jwt-service:8080/sfu_webhook
+   ```
+5. Update Synapse (see [Updating images](#updating-images)) and restart it, `livekit` and `lk-jwt-service`.
+
+To postpone the migration, set `LK_JWT_IMAGE=ghcr.io/element-hq/lk-jwt-service:0.10.1` and keep the old `docker-compose.yml`.
+
+**Behaviour change:** users of other homeservers can no longer publish audio or video on your SFU by default, only watch and listen. They publish on their own server's SFU. To let users without one use yours, set `LIVEKIT_REMOTE_CAN_PUBLISH_HOMESERVERS` on `lk-jwt-service` to a comma-separated list of server names (or `*`).
+
+### Optional services are selected in `.env`
+
+The bridges had no Compose profile, so `docker compose up -d` also started bridges that were never set up, and they restarted in a loop. Each bridge now has its own profile, and the active profiles are listed in `.env` instead of being passed as `--profile` flags.
+
+**Existing deployments must add this line to `.env`** after updating `docker-compose.yml`. Without it, `up -d` and `pull` skip your bridges. List only what you use:
+
+```bash
+COMPOSE_PROFILES=single-machine,fluffychat,monitoring,element-call,whatsapp,signal
+```
+
+Available: `single-machine`, `authelia`, `element-call`, `fluffychat`, `monitoring`, `hookshot`, `telegram`, `whatsapp`, `signal`, `discord`, `slack`. Then drop the `--profile` flags from your own commands and scripts, since flags replace this list. Don't re-run `setup-bridges.sh` just for this: it resets the bridge configs. Unconfigured bridges that are already running can be removed with `docker compose rm -sf mautrix-slack` (or the matching name).
+
+### Synapse: `m.livekit` transport, `msc4222_enabled` removed
+
+Synapse 1.165 deprecated the `livekit` transport type in favour of `m.livekit`. Both are listed for now, since older clients only know `livekit`. Synapse 1.164 stabilised MSC4222 and removed `msc4222_enabled`; leftover entries are harmless.
+
+### Hookshot never started
+
+The hookshot image reads `/data/config.yml` and `/data/registration.yml`, but `deploy.sh` writes `.yaml` files, and it did not generate the token encryption key hookshot requires. The container restarted forever with `ENOENT`. The compose files now pass the right paths. Existing deployments also need the key:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out hookshot/passkey.pem
+```
+
+and `passFile: /data/passkey.pem` at the top level of `hookshot/config.yaml`.
+
+### Hookshot 7.7.0: no payloads on `/`
+
+GitHub, GitLab and Jira webhooks sent to the bare root URL are rejected. Use `/github/webhook`, `/gitlab/webhook` or `/jira/webhook`. Generic webhook URLs without `/webhook/` still work but are deprecated; set `generic.urlPrefix` to `https://hooks.example.com/webhook/`. Hookshot is now pinned to a release, because its `:latest` tag is built from the main branch.
+
+### Empty federation whitelist blocks federation
+
+`templates/homeserver.yaml` contained `federation_domain_whitelist: []` with the comment "Empty = allow all". Synapse treats an empty list as **deny all**. If you started from that template, remove the line to federate. `deploy.sh` and `quickstart.sh` never set it.
 
 ---
 
@@ -818,19 +905,43 @@ Synapse 1.157.2 (2026-07-28) fixed 11 vulnerabilities (6 high, 3 moderate, 2 low
 
 ### mautrix-slack v26.09.1 — GHSA-7q4r-cx6x-8fjm
 
-Security release (2026-09-25); upstream says all users should update immediately. The pinned default `dock.mau.dev/mautrix/slack:v26.10` includes the fix.
+Security release (2026-09-25); upstream says all users should update immediately. The pinned default includes the fix.
 
 ### lk-jwt-service v0.8.0 / v0.9.0 — standalone endpoint fixes
 
 v0.8.0 (GHSA-rq24-fh66-rq7x) fixed missing OpenID response validation on the deprecated `/get_token` and `/sfu/get` endpoints, which this stack uses; v0.9.0 hardened them further. Covered by pulling a current `ghcr.io/element-hq/lk-jwt-service:latest`.
 
+### December 2026 security releases
+
+Released on 2026-12-17 unless noted. Update all of them; no configuration changes are needed beyond section 13.
+
+| Component | Fixed in | Issues |
+|---|---|---|
+| Synapse | 1.167.1 | 5 critical federation flaws (forged events and invites, unauthorised joins, bypassed room authorisation), 1 medium SSO XSS |
+| MAS | 1.31.1 | Critical XSS via client registration (GHSA-8ww5-r5jp-fv6r), high CSRF (GHSA-fvp4-5fmc-7qx7) |
+| Element Web | 1.12.38 | Critical leak of encrypted messages via integration manager invites (GHSA-4crj-gcvp-hvww), widget permission flaws, crypto library fixes |
+| Element Call | 0.30.2 | 4 critical crypto library advisories |
+| Hookshot | 7.7.0 | 2 high (connection permission checks), 2 medium |
+| LiveKit | 1.14.0 (2026-12-10) | Limits on untrusted input |
+| Caddy | 2.11.9 (2026-11-05) | Several path and header handling bypasses |
+| Grafana | 13.4.1 (2026-12-22) | Multiple CVEs |
+
 ### Updating images
 
-The compose file uses `latest` for most images (the mautrix bridges are pinned to release tags). To apply any security update:
+**Never re-run `deploy.sh` or `quickstart.sh` to update.** They are for new installations and delete the database, including all accounts and messages.
+
+`docker compose pull` does **not** update Synapse: its image is built locally from `synapse/Dockerfile`, so it has to be rebuilt with `--pull`. `pull` and `up` only cover services whose profile is listed in `COMPOSE_PROFILES` in `.env` (see [section 13](#optional-services-are-selected-in-env)). Most images track `latest`; the mautrix bridges and hookshot are pinned to release tags. If your `.env` sets `*_IMAGE` variables, update pinned versions there, since they override the compose defaults.
 
 ```bash
-docker compose pull
+docker compose build --pull synapse
+docker compose pull --ignore-buildable
 docker compose up -d
+```
+
+Check the running version with:
+
+```bash
+docker exec matrix-synapse python -c 'import synapse; print(synapse.__version__)'
 ```
 
 ---

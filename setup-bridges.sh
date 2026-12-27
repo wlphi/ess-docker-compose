@@ -90,6 +90,27 @@ is_legacy_telegram_config() {
     $SUDO grep -q '^telegram:' "$1" 2>/dev/null
 }
 
+# enable_profiles <.env> <name>... — add names to COMPOSE_PROFILES, so that plain
+# `docker compose up -d` / `pull` include these bridges. Existing entries are kept.
+enable_profiles() {
+    local env_file=$1 current name
+    shift
+    if ! grep -q '^COMPOSE_PROFILES=' "$env_file"; then
+        # .env from before profiles were recorded there
+        printf '\nCOMPOSE_PROFILES=\n' >> "$env_file"
+        echo "⚠  COMPOSE_PROFILES was missing from .env and now lists only the bridges."
+        echo "   Add the other profiles you use (e.g. single-machine, element-call, monitoring)."
+    fi
+    current=$(grep '^COMPOSE_PROFILES=' "$env_file" | tail -1 | cut -d= -f2- | tr -d "\"' ")
+    for name in "$@"; do
+        case ",$current," in
+            *",$name,"*) ;;
+            *) current="${current:+$current,}$name" ;;
+        esac
+    done
+    sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=${current}|" "$env_file"
+}
+
 main() {
     source .env
 
@@ -258,12 +279,13 @@ EOF
     $SUDO sed -i '/^app_service_config_files:/d' synapse/data/homeserver.yaml
     $SUDO sed -i '/^# Appservice registrations (bridges and double puppet)$/d' synapse/data/homeserver.yaml
 
-    # Write a fresh complete section (hookshot keeps its registration when its profile is enabled)
+    # Write a fresh complete section (hookshot and lk-jwt-service keep their registrations when enabled)
     {
         printf '\n# Appservice registrations (bridges and double puppet)\n'
         printf 'app_service_config_files:\n'
         printf '  - /appservices/doublepuppet.yaml\n'
         [ "${USE_HOOKSHOT:-false}" = "true" ] && [ -f appservices/hookshot.yaml ] && printf '  - /appservices/hookshot.yaml\n' || true
+        [ -n "${LK_JWT_AS_TOKEN:-}" ] && [ -f appservices/lk-jwt-service.yaml ] && printf '  - /appservices/lk-jwt-service.yaml\n' || true
         for b in "${ACTIVE[@]}"; do
             printf '  - /bridges/%s/config/registration.yaml\n' "$b"
         done
@@ -277,6 +299,9 @@ EOF
     echo "Restarting Synapse..."
     docker compose restart synapse
     sleep 20
+
+    enable_profiles .env "${ACTIVE[@]}"
+    echo "✓ Bridges enabled in .env (COMPOSE_PROFILES)"
 
     echo "Starting bridges..."
     docker compose up -d "${ACTIVE_SERVICES[@]}"

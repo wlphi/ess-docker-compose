@@ -250,12 +250,13 @@ docker compose -f docker-compose.production.yml logs caddy | grep -i "renew\|cer
 
 **Solution**:
 ```bash
-# Deploy script now detects this automatically
-# If you encounter it manually:
-docker compose stop
-sudo rm -rf postgres/data/
-# Re-run deploy.sh or manually recreate with correct password
+# Set the database password to the one in .env (keeps all data)
+source .env
+docker compose exec postgres psql -U synapse -c "ALTER USER synapse WITH PASSWORD '${POSTGRES_PASSWORD}';"
+docker compose restart
 ```
+
+Don't delete `postgres/data` or re-run `deploy.sh` on a server you want to keep: both erase all accounts and messages.
 
 ### Issue: Element Can't Connect to Homeserver
 

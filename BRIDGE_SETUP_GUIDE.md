@@ -6,11 +6,11 @@
 
 | Bridge | Image (default) | Config format | Port | Bot |
 |--------|-----------------|---------------|------|-----|
-| WhatsApp | `dock.mau.dev/mautrix/whatsapp:v26.10` | Go megabridge (bridgev2) | 29318 | `@whatsappbot` |
-| Signal | `dock.mau.dev/mautrix/signal:v26.10` | Go megabridge (bridgev2) | 29328 | `@signalbot` |
-| Telegram | `dock.mau.dev/mautrix/telegram:v26.10` | Go megabridge (bridgev2) | 29317 | `@telegrambot` |
-| Slack | `dock.mau.dev/mautrix/slack:v26.10` | Go megabridge (bridgev2) | 29335 | `@slackbot` |
-| Discord | `dock.mau.dev/mautrix/discord:v0.7.7` | Legacy mautrix-go (not bridgev2 yet) | 29334 | `@discordbot` |
+| WhatsApp | `dock.mau.dev/mautrix/whatsapp:v26.12` | Go megabridge (bridgev2) | 29318 | `@whatsappbot` |
+| Signal | `dock.mau.dev/mautrix/signal:v26.12` | Go megabridge (bridgev2) | 29328 | `@signalbot` |
+| Telegram | `dock.mau.dev/mautrix/telegram:v26.12` | Go megabridge (bridgev2) | 29317 | `@telegrambot` |
+| Slack | `dock.mau.dev/mautrix/slack:v26.12` | Go megabridge (bridgev2) | 29335 | `@slackbot` |
+| Discord | `dock.mau.dev/mautrix/discord:v0.7.8` | Legacy mautrix-go (not bridgev2 yet) | 29334 | `@discordbot` |
 
 The images are pinned to release tags because mautrix's `:latest` tag follows the development branch. Override any of them with `TELEGRAM_IMAGE`, `WHATSAPP_IMAGE`, `SIGNAL_IMAGE`, `SLACK_IMAGE` or `DISCORD_IMAGE` in `.env`.
 
@@ -73,7 +73,7 @@ mautrix-telegram was rewritten in Go (v26.04). The Go bridge migrates a Python b
 
 1. Set `TELEGRAM_IMAGE=dock.mau.dev/mautrix/telegram:v26.09` in `.env`
 2. Run `TELEGRAM_LEGACY_ACK=true ./setup-bridges.sh` and check `docker compose logs mautrix-telegram` for a completed migration
-3. Set `TELEGRAM_IMAGE=dock.mau.dev/mautrix/telegram:v26.10` in `.env` and run `docker compose up -d mautrix-telegram`
+3. Set `TELEGRAM_IMAGE=dock.mau.dev/mautrix/telegram:v26.12` in `.env` and run `docker compose up -d mautrix-telegram`
 
 To start fresh instead, drop the old database (`docker exec matrix-postgres psql -U synapse -c "DROP DATABASE telegram;"`) and run `TELEGRAM_LEGACY_ACK=true ./setup-bridges.sh`.
 
@@ -316,7 +316,7 @@ The old rooms remain but stop receiving messages.
 
 ## Discord Bridge Notes
 
-mautrix-discord has no bridgev2 release yet (latest: v0.7.7), so its config keeps the legacy layout shown above. When a bridgev2 release ships, `setup-bridges.sh` will need the megabridge configuration instead.
+mautrix-discord has no bridgev2 release yet (latest: v0.7.8), so its config keeps the legacy layout shown above. When a bridgev2 release ships, `setup-bridges.sh` will need the megabridge configuration instead.
 
 - **`failed to connect to homeserver`** — verify `homeserver.address` is `http://synapse:8008`
 - **Login QR code expired** — send `login` again; Discord QR codes expire quickly
@@ -331,7 +331,7 @@ mautrix-discord has no bridgev2 release yet (latest: v0.7.7), so its config keep
 
 ## matrix-hookshot (GitHub / GitLab / JIRA / RSS / Webhooks)
 
-Hookshot is an appservice bridge that connects Matrix rooms to external services. Enable it during `deploy.sh` setup (`--profile hookshot`).
+Hookshot is an appservice bridge that connects Matrix rooms to external services. Enable it during `deploy.sh` setup (profile `hookshot`).
 
 ### What hookshot can do
 
@@ -355,7 +355,7 @@ github:
   oauth:
     client_id: YOUR_CLIENT_ID
     client_secret: YOUR_CLIENT_SECRET
-    redirect_uri: https://hooks.yourdomain.com/oauth/
+    redirect_uri: https://hooks.yourdomain.com/github/oauth/
 
 gitlab:
   instances:
@@ -366,8 +366,8 @@ gitlab:
 After editing, restart hookshot:
 
 ```bash
-docker compose --profile hookshot restart hookshot
-docker compose --profile hookshot logs --tail=30 hookshot
+docker compose restart hookshot
+docker compose logs --tail=30 hookshot
 ```
 
 ### Using generic webhooks
@@ -384,7 +384,8 @@ curl -X POST https://hooks.yourdomain.com/webhook/YOUR_TOKEN \
 
 ### Troubleshooting hookshot
 
-- **`Unrecognised token`** — the `as_token` in `hookshot/registration.yaml` doesn't match `appservices/hookshot.yaml`; re-run `deploy.sh` or regenerate manually
+- **Container keeps restarting with `ENOENT`** — older deployments have no `passkey.pem`; see [BUGFIXES.md](BUGFIXES.md#hookshot-never-started)
+- **`Unrecognised token`** — the `as_token` in `hookshot/registration.yaml` doesn't match `appservices/hookshot.yaml`; copy it over with `cp hookshot/registration.yaml appservices/hookshot.yaml` and restart Synapse and hookshot
 - **`Connection refused` on webhook URL** — verify the `hookshot` profile is active and the Caddyfile has a `hooks.yourdomain.com` block
-- **GitHub webhooks not firing** — check that the GitHub App webhook URL points to `https://hooks.yourdomain.com/` and is active
+- **GitHub webhooks not firing** — check that the GitHub App webhook URL points to `https://hooks.yourdomain.com/github/webhook` and is active (hookshot 7.7.0 rejects payloads sent to `/`; GitLab and Jira use `/gitlab/webhook` and `/jira/webhook`)
 - **Existing deployments**: if `appservices/hookshot.yaml` still has `push_ephemeral`, replace those lines with `receive_ephemeral: true` and restart Synapse and hookshot
